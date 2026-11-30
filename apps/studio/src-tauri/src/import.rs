@@ -20,14 +20,29 @@ pub struct ImportReport {
     pub cancelled: bool,
 }
 
-fn collect_images(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+fn collect_images(dir: &Path, out: &mut Vec<PathBuf>, unreadable: &mut Vec<(PathBuf, String)>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            unreadable.push((dir.to_path_buf(), e.to_string()));
+            return;
+        }
     };
-    for entry in entries.flatten() {
+    let mut entry_error_recorded = false;
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                if !entry_error_recorded {
+                    unreadable.push((dir.to_path_buf(), e.to_string()));
+                    entry_error_recorded = true;
+                }
+                continue;
+            }
+        };
         let path = entry.path();
         if path.is_dir() {
-            collect_images(&path, out);
+            collect_images(&path, out, unreadable);
         } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             if IMAGE_EXTS.contains(&ext.to_lowercase().as_str()) {
                 out.push(path);
@@ -76,13 +91,25 @@ pub fn import_folder_hooked(
     hooks: &JobHooks,
 ) -> Result<ImportReport, String> {
     let mut files = Vec::new();
-    collect_images(folder, &mut files);
+    let mut unreadable = Vec::new();
+    collect_images(folder, &mut files, &mut unreadable);
     files.sort();
     let existing: std::collections::HashSet<String> = db
         .list_assets(project_id)
         .map(|v| v.into_iter().map(|a| a.path).collect())
         .unwrap_or_default();
     let (mut added, mut present, mut failed) = (0usize, 0usize, 0usize);
+    for (path, err) in unreadable {
+        failed += 1;
+        let path_str = path.to_string_lossy().to_string();
+        let _ = db.record_failure(
+            project_id,
+            None,
+            "import",
+            &path_str,
+            &crate::errors::friendly(&err),
+        );
+    }
     let mut cancelled = false;
     // HEIC photos whose thumbnails must wait for a JPEG proxy
     // (the image crate cannot decode HEIC itself, W87). Converted
@@ -184,4 +211,92 @@ pub fn import_folder_hooked(
         assets,
         cancelled,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "dahlia-import-{name}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn collect_images_reports_unreadable_directory() {
+        let missing = temp_path("missing");
+        let mut files = Vec::new();
+        let mut unreadable = Vec::new();
+
+        collect_images(&missing, &mut files, &mut unreadable);
+
+        assert!(files.is_empty());
+        assert_eq!(unreadable.len(), 1);
+        assert_eq!(unreadable[0].0, missing);
+        assert!(!unreadable[0].1.is_empty());
+    }
+
+    #[test]
+    fn collect_images_leaves_unreadable_empty_for_readable_tree() {
+        let root = temp_path("readable");
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let jpg = root.join("photo.jpg");
+        let png = nested.join("image.PNG");
+        let txt = root.join("notes.txt");
+        std::fs::write(&jpg, b"jpeg").unwrap();
+        std::fs::write(&png, b"png").unwrap();
+        std::fs::write(&txt, b"notes").unwrap();
+
+        let mut files = Vec::new();
+        let mut unreadable = Vec::new();
+        collect_images(&root, &mut files, &mut unreadable);
+
+        assert!(unreadable.is_empty());
+        assert_eq!(files.len(), 2);
+        assert!(files.contains(&jpg));
+        assert!(files.contains(&png));
+        assert!(!files.contains(&txt));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_folder_records_unreadable_directory_failure() {
+        let db = Db::open_in_memory().unwrap();
+        let project = db.create_project("P").unwrap();
+        let cfg = WorkerConfig {
+            python: "python3".to_string(),
+            workers_dir: PathBuf::new(),
+        };
+        let missing = temp_path("missing-import");
+        let thumbs = temp_path("thumbs");
+        let proxies = temp_path("proxies");
+
+        let report = import_folder_hooked(
+            &db,
+            &cfg,
+            &thumbs,
+            &proxies,
+            project.id,
+            &missing,
+            &JobHooks::none(),
+        )
+        .unwrap();
+
+        assert_eq!(report.failed, 1);
+        let failures = db.list_failures(project.id).unwrap();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].stage, "import");
+        assert_eq!(failures[0].target, missing.to_string_lossy().to_string());
+        assert!(failures[0].asset_id.is_none());
+        assert!(!failures[0].message.is_empty());
+    }
 }
