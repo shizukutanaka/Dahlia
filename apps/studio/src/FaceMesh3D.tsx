@@ -5,9 +5,11 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { api, fileUrl, type FaceMeshData } from "./api";
+import { useI18n } from "./i18n";
 import "./FaceMesh3D.css";
 
 export default function FaceMesh3D({ identityId }: { identityId: number }) {
+  const { t } = useI18n();
   const mountRef = useRef<HTMLDivElement>(null);
   const [mesh, setMesh] = useState<FaceMeshData | null>(null);
   const [error, setError] = useState("");
@@ -108,7 +110,7 @@ export default function FaceMesh3D({ identityId }: { identityId: number }) {
   }, [wireframe, mesh]);
 
   if (error) return <div className="error">{error}</div>;
-  if (!mesh) return <p className="hint">3D顔データを計算中…（初回は少し時間がかかります）</p>;
+  if (!mesh) return <p className="hint">{t("facemesh.loading")}</p>;
 
   const topShapes = mesh.blendshapes.filter(([, s]) => s > 0.03).slice(0, 6);
   return (
@@ -121,13 +123,13 @@ export default function FaceMesh3D({ identityId }: { identityId: number }) {
             checked={wireframe}
             onChange={(e) => setWireframe(e.target.checked)}
           />
-          ワイヤーフレーム
+          {t("facemesh.wireframe")}
         </label>
       </div>
       <div className="fm-side">
-        <h4>表情パラメータ（Blendshapes）</h4>
+        <h4>{t("facemesh.blendshapesTitle")}</h4>
         {topShapes.length === 0 ? (
-          <p className="hint">目立つ表情の偏りはありません（中立に近い顔です）。</p>
+          <p className="hint">{t("facemesh.neutral")}</p>
         ) : (
           topShapes.map(([name, score]) => (
             <div key={name} className="fm-bar-row">
@@ -140,7 +142,7 @@ export default function FaceMesh3D({ identityId }: { identityId: number }) {
           ))
         )}
         <p className="hint">
-          MediaPipe FaceLandmarker が推定した478点の顔ランドマークから組み立てた3Dメッシュです。写真の質感をそのまま貼っています。ドラッグで回転できます。
+          {t("facemesh.description")}
         </p>
       </div>
     </div>
