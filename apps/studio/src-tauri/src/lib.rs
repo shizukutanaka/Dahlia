@@ -11,7 +11,7 @@ pub mod orient;
 pub mod pipeline;
 pub mod space;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -402,20 +402,46 @@ fn clear_failures(state: State<'_, AppState>, project_id: i64) -> Result<(), Str
     to_err(state.db.clear_failures(project_id))
 }
 
+fn remove_generated_artifacts(
+    data_dir: &Path,
+    thumbnails: &[String],
+    face_ids: &[i64],
+    asset_ids: &[i64],
+) {
+    for thumb in thumbnails {
+        let _ = std::fs::remove_file(thumb);
+    }
+    for face_id in face_ids {
+        let _ = std::fs::remove_file(data_dir.join("faces").join(format!("{face_id}.jpg")));
+        let _ = std::fs::remove_file(data_dir.join("depths").join(format!("{face_id}.png")));
+        let _ = std::fs::remove_file(
+            data_dir
+                .join("facemesh")
+                .join(format!("{face_id}.json")),
+        );
+    }
+    for asset_id in asset_ids {
+        let _ = std::fs::remove_file(
+            data_dir
+                .join("proxies")
+                .join(format!("{asset_id}.jpg")),
+        );
+    }
+}
+
 /// Delete a project and its registrations. Generated files
-/// (thumbnails, face crops) are removed; the user's original
-/// photo files are never touched.
+/// (thumbnails, HEIC proxies, face crops, depth maps and facemesh
+/// caches) are removed; the user's original photo files are never touched.
 #[tauri::command]
 fn delete_project(state: State<'_, AppState>, project_id: i64) -> Result<(), String> {
     let artifacts = to_err(state.db.project_artifacts(project_id))?;
     to_err(state.db.delete_project(project_id))?;
-    for thumb in &artifacts.thumbnails {
-        let _ = std::fs::remove_file(thumb);
-    }
-    let crops = state.face_crops_dir();
-    for face_id in &artifacts.face_ids {
-        let _ = std::fs::remove_file(crops.join(format!("{face_id}.jpg")));
-    }
+    remove_generated_artifacts(
+        &state.data_dir,
+        &artifacts.thumbnails,
+        &artifacts.face_ids,
+        &artifacts.asset_ids,
+    );
     dahlia_core::logging::info(&format!("プロジェクト {project_id} を削除しました"));
     Ok(())
 }
@@ -425,13 +451,13 @@ fn delete_project(state: State<'_, AppState>, project_id: i64) -> Result<(), Str
 #[tauri::command]
 fn remove_asset(state: State<'_, AppState>, asset_id: i64) -> Result<(), String> {
     let removed = to_err(state.db.remove_asset(asset_id))?;
-    if let Some(thumb) = &removed.thumbnail {
-        let _ = std::fs::remove_file(thumb);
-    }
-    let crops = state.face_crops_dir();
-    for face_id in &removed.face_ids {
-        let _ = std::fs::remove_file(crops.join(format!("{face_id}.jpg")));
-    }
+    let thumbnails: Vec<String> = removed.thumbnail.into_iter().collect();
+    remove_generated_artifacts(
+        &state.data_dir,
+        &thumbnails,
+        &removed.face_ids,
+        &[asset_id],
+    );
     Ok(())
 }
 
@@ -508,4 +534,46 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn generated_artifact_cleanup_removes_every_derivative() {
+        let root = std::env::temp_dir().join(format!(
+            "dahlia-artifact-cleanup-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for dir in ["thumbnails", "faces", "depths", "facemesh", "proxies"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let files = [
+            root.join("thumbnails").join("7.jpg"),
+            root.join("faces").join("42.jpg"),
+            root.join("depths").join("42.png"),
+            root.join("facemesh").join("42.json"),
+            root.join("proxies").join("7.jpg"),
+        ];
+        for file in &files {
+            std::fs::write(file, b"generated").unwrap();
+        }
+        let unrelated = root.join("proxies").join("keep.jpg");
+        std::fs::write(&unrelated, b"keep").unwrap();
+        let thumbnail = files[0].to_string_lossy().into_owned();
+
+        remove_generated_artifacts(&root, &[thumbnail], &[42], &[7]);
+
+        for file in &files {
+            assert!(!file.exists(), "{} was left behind", file.display());
+        }
+        assert!(unrelated.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

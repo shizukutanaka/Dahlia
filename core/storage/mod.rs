@@ -50,6 +50,7 @@ pub struct ProcessingFailure {
 /// deleting the project can remove them too.
 pub struct ProjectArtifacts {
     pub thumbnails: Vec<String>,
+    pub asset_ids: Vec<i64>,
     pub face_ids: Vec<i64>,
 }
 
@@ -538,18 +539,22 @@ impl Db {
 
     // ---------------- deletion ----------------
 
-    /// Generated files belonging to a project (thumbnail paths and
-    /// face IDs, whose crops live at faces/<face_id>.jpg), collected
-    /// before the rows disappear so the caller can remove the files.
+    /// Generated files belonging to a project (thumbnail paths plus the
+    /// asset/face IDs used for proxy, crop, depth and facemesh files),
+    /// collected before the rows disappear so the caller can remove them.
     pub fn project_artifacts(&self, project_id: i64) -> Result<ProjectArtifacts> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT thumbnail FROM assets WHERE project_id = ?1 AND thumbnail IS NOT NULL",
+            "SELECT id, thumbnail FROM assets WHERE project_id = ?1 ORDER BY id",
         )?;
-        let thumbs = stmt
-            .query_map(params![project_id], |r| r.get::<_, String>(0))?
+        let rows = stmt
+            .query_map(params![project_id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+            })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         drop(stmt);
+        let asset_ids = rows.iter().map(|(id, _)| *id).collect();
+        let thumbnails = rows.into_iter().filter_map(|(_, thumb)| thumb).collect();
         let mut stmt = conn.prepare(
             "SELECT f.id FROM faces f JOIN assets a ON a.id = f.asset_id \
              WHERE a.project_id = ?1",
@@ -557,7 +562,7 @@ impl Db {
         let face_ids = stmt
             .query_map(params![project_id], |r| r.get::<_, i64>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(ProjectArtifacts { thumbnails: thumbs, face_ids })
+        Ok(ProjectArtifacts { thumbnails, asset_ids, face_ids })
     }
 
     /// Delete a project and everything registered under it (assets,
@@ -1284,6 +1289,7 @@ mod tests {
 
         let artifacts = db.project_artifacts(p.id).unwrap();
         assert_eq!(artifacts.thumbnails, vec!["/thumbs/1.jpg".to_string()]);
+        assert_eq!(artifacts.asset_ids, vec![a.id]);
         assert_eq!(artifacts.face_ids, vec![f[0].id]);
 
         let removed = db.remove_asset(a.id).unwrap();
