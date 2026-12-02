@@ -17,6 +17,7 @@ import {
   type SpaceData,
   type SpacePoint,
 } from "./api";
+import { useI18n } from "./i18n";
 import "./Space3D.css";
 
 const PALETTE = [
@@ -40,6 +41,7 @@ export default function Space3D({
   project: Project;
   onBack: () => void;
 }) {
+  const { t } = useI18n();
   const mountRef = useRef<HTMLDivElement>(null);
   const threeRef = useRef<ThreeApi | null>(null);
   const [data, setData] = useState<SpaceData | null>(null);
@@ -57,8 +59,8 @@ export default function Space3D({
     api
       .identitySpace(project.id)
       .then(setData)
-      .catch((e) => setError(`3Dデータを読み込めませんでした: ${e}`));
-  }, [project.id]);
+      .catch((e) => setError(t("space.loadError", { error: String(e) })));
+  }, [project.id, t]);
 
   const colorOf = (identityId: number | null): string => {
     if (!data || identityId === null) return "#9aa0ae";
@@ -66,8 +68,8 @@ export default function Space3D({
     return PALETTE[(idx + PALETTE.length) % PALETTE.length];
   };
   const nameOf = (identityId: number | null): string => {
-    if (!data || identityId === null) return "未分類";
-    return data.identities.find((i) => i.id === identityId)?.name ?? "未分類";
+    if (!data || identityId === null) return t("space.unclassified");
+    return data.identities.find((i) => i.id === identityId)?.name ?? t("space.unclassified");
   };
 
   useEffect(() => {
@@ -221,7 +223,10 @@ export default function Space3D({
       core.position.copy(centroid);
       world.add(core);
       const info = data.identities.find((i) => i.id === iid);
-      const label = textSprite(`${info?.name ?? "未分類"}（${pts.length}）`, color);
+      const label = textSprite(
+        t("space.clusterLabel", { name: info?.name ?? t("space.unclassified"), count: pts.length }),
+        color,
+      );
       label.position.copy(centroid);
       label.position.y += 0.7;
       world.add(label);
@@ -341,7 +346,7 @@ export default function Space3D({
       mount.removeChild(renderer.domElement);
       threeRef.current = null;
     };
-  }, [data]);
+  }, [data, t]);
 
   const toggleFocus = (id: number | null) => {
     const next = focused === id ? null : id;
@@ -376,12 +381,12 @@ export default function Space3D({
 
   return (
     <main>
-      <button className="link" onClick={onBack}>← プロジェクトに戻る</button>
-      <h2>🧊 3D空間 - {project.name}</h2>
+      <button className="link" onClick={onBack}>{t("space.backToProject")}</button>
+      <h2>{t("space.title", { projectName: project.name })}</h2>
       {error && <div className="error">{error}</div>}
       {data && data.points.length === 0 && (
         <p className="hint">
-          まだ特徴量のある顔がありません。先に「顔を検出する → 特徴量を取得する → 人物を分類する」を実行してください。
+          {t("space.empty")}
         </p>
       )}
       {data && data.points.length > 0 && (
@@ -395,7 +400,7 @@ export default function Space3D({
                 threeRef.current?.setRotate(next);
               }}
             >
-              自動回転
+              {t("space.autoRotate")}
             </button>
             <button
               className={showPhotos ? "s3-on" : ""}
@@ -405,7 +410,7 @@ export default function Space3D({
                 threeRef.current?.setPhotos(next);
               }}
             >
-              写真を表示
+              {t("space.showPhotos")}
             </button>
             <button
               className={showHulls ? "s3-on" : ""}
@@ -415,15 +420,19 @@ export default function Space3D({
                 threeRef.current?.setHulls(next);
               }}
             >
-              クラスタの殻
+              {t("space.hulls")}
             </button>
             <span className="hint">
-              顔 {data.points.length} 件 / 人物 {data.identities.length} 人（{data.method === "umap" ? "UMAP" : "PCA"}で3次元化）
+              {t("space.stats", {
+                faceCount: data.points.length,
+                identityCount: data.identities.length,
+                method: data.method === "umap" ? "UMAP" : "PCA",
+              })}
             </span>
           </div>
           <div className="s3-layout">
             <aside className="s3-side">
-              <h3>人物 Identity</h3>
+              <h3>{t("space.sidebarTitle")}</h3>
               <ul className="s3-list">
                 {data.identities.map((i: Identity) => (
                   <li
@@ -433,27 +442,32 @@ export default function Space3D({
                   >
                     <span className="s3-dot" style={{ background: colorOf(i.id) }} />
                     {i.name}
-                    <span className="s3-count">{counts.get(i.id) ?? 0} 件</span>
+                    <span className="s3-count">
+                      {t("space.countItems", { count: counts.get(i.id) ?? 0 })}
+                    </span>
                   </li>
                 ))}
               </ul>
               <p className="hint">
-                顔の特徴量を3次元に圧縮した空間です。似ている顔ほど近くに集まります。点をクリックすると詳細が見られます。
+                {t("space.description")}
               </p>
             </aside>
             <div className="s3-stage">
               <div className="s3-mount" ref={mountRef} />
               {reliefPoint && (
                 <div className="s3-reliefbar">
-                  <span>{nameOf(reliefPoint.identity_id)} - {baseName(reliefPoint.asset_path)}（AI深度推定による立体化）</span>
-                  <button onClick={closeRelief}>← 3D空間に戻る</button>
+                  <span>{t("space.reliefBar", {
+                    name: nameOf(reliefPoint.identity_id),
+                    fileName: baseName(reliefPoint.asset_path),
+                  })}</span>
+                  <button onClick={closeRelief}>{t("space.backToSpace")}</button>
                 </div>
               )}
             </div>
             <aside className="s3-side">
-              <h3>選択中の顔</h3>
+              <h3>{t("space.selectedFace")}</h3>
               {!selected ? (
-                <p className="hint">まだ選択されていません。3D空間の点（顔）をクリックしてください。</p>
+                <p className="hint">{t("space.noSelection")}</p>
               ) : (
                 <div>
                   <img className="s3-photo" src={fileUrl(selected.crop_path)} alt="" />
@@ -461,8 +475,8 @@ export default function Space3D({
                     {nameOf(selected.identity_id)}
                   </div>
                   <div className="hint">
-                    元の写真: {baseName(selected.asset_path)}<br />
-                    顔の検出の確かさ: {(selected.confidence * 100).toFixed(0)}%
+                    {t("space.originalPhoto", { fileName: baseName(selected.asset_path) })}<br />
+                    {t("space.detectionConfidence", { confidence: (selected.confidence * 100).toFixed(0) })}
                   </div>
                   {depthError && <div className="error">{depthError}</div>}
                   <button
@@ -470,7 +484,7 @@ export default function Space3D({
                     disabled={depthBusy}
                     onClick={() => openRelief(selected)}
                   >
-                    {depthBusy ? "深度を計算中…" : "🧊 この顔を3Dレリーフで見る"}
+                    {depthBusy ? t("space.depthCalculating") : t("space.viewRelief")}
                   </button>
                 </div>
               )}

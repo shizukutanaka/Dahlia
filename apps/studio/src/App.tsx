@@ -11,13 +11,8 @@ import {
   type ProcessingFailure,
   type Project,
 } from "./api";
+import { LOCALE_NAMES, LOCALES, useI18n } from "./i18n";
 
-const STAGE_LABEL: Record<ProcessingFailure["stage"], string> = {
-  import: "写真の読み込み",
-  detect: "顔の検出",
-  embed: "特徴量の取得",
-  crop: "顔の切り抜き",
-};
 const Space3D = lazy(() => import("./Space3D"));
 const FaceMesh3D = lazy(() => import("./FaceMesh3D"));
 import "./App.css";
@@ -29,6 +24,7 @@ type View =
   | { kind: "space"; project: Project };
 
 function App() {
+  const { t } = useI18n();
   const [view, setView] = useState<View>({ kind: "projects" });
   const [dbPath, setDbPath] = useState<string>("");
   const [appVersion, setAppVersion] = useState<string>("");
@@ -45,14 +41,15 @@ function App() {
         setLogPath(s.log_path);
         if (s.notice) setNotice(s.notice);
       })
-      .catch((e) => setError(`データベースに接続できません: ${e}`));
-  }, []);
+      .catch((e) => setError(t("app.dbConnectError", { error: String(e) })));
+  }, [t]);
 
   return (
     <div className="app">
       <header>
         <h1 onClick={() => setView({ kind: "projects" })}>🌸 Dahlia</h1>
-        <span className="subtitle">人物 Identity 管理</span>
+        <span className="subtitle">{t("app.subtitle")}</span>
+        <LanguageSelect />
       </header>
       {error && <div className="error">{error}</div>}
       {notice && <div className="ok">{notice}</div>}
@@ -70,7 +67,7 @@ function App() {
         />
       )}
       {view.kind === "space" && (
-        <Suspense fallback={<p className="hint">3D空間を読み込み中…</p>}>
+        <Suspense fallback={<p className="hint">{t("app.loadingSpace")}</p>}>
           <Space3D
             project={view.project}
             onBack={() => setView({ kind: "project", project: view.project })}
@@ -85,14 +82,47 @@ function App() {
         />
       )}
       <footer>
-        Dahlia v{appVersion} ／ データの保存先: {dbPath}
-        {logPath && <> ／ ログ: {logPath}</>}
+        {logPath
+          ? t("app.footerWithLog", { version: appVersion, dbPath, logPath })
+          : t("app.footerWithoutLog", { version: appVersion, dbPath })}
       </footer>
     </div>
   );
 }
 
+function LanguageSelect() {
+  const { locale, setLocale, t } = useI18n();
+  return (
+    <label className="language-select">
+      <span>{t("language.label")}</span>
+      <select value={locale} onChange={(e) => setLocale(e.target.value as (typeof LOCALES)[number])}>
+        {LOCALES.map((l) => (
+          <option key={l} value={l}>
+            {LOCALE_NAMES[l]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function backendPhaseKey(phase: string | null) {
+  switch (phase) {
+    case "データを送信中":
+      return "job.phaseSendingData" as const;
+    case "空間を計算中":
+      return "job.phaseComputingSpace" as const;
+    case "分類を計算中":
+      return "job.phaseComputingClusters" as const;
+    case "HEIC変換":
+      return "job.phaseHeicConversion" as const;
+    default:
+      return null;
+  }
+}
+
 function ProjectList({ onOpen }: { onOpen: (p: Project) => void }) {
+  const { t } = useI18n();
   const [projects, setProjects] = useState<Project[]>([]);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -115,7 +145,7 @@ function ProjectList({ onOpen }: { onOpen: (p: Project) => void }) {
 
   async function remove(p: Project) {
     const ok = window.confirm(
-      `プロジェクト「${p.name}」を削除しますか？\n登録した写真・顔・人物のデータがすべて消えます。\n（元の写真ファイルは消えません）`,
+      t("projectList.deleteConfirm", { name: p.name }),
     );
     if (!ok) return;
     try {
@@ -128,22 +158,22 @@ function ProjectList({ onOpen }: { onOpen: (p: Project) => void }) {
 
   return (
     <main>
-      <h2>プロジェクト</h2>
+      <h2>{t("projectList.title")}</h2>
       {error && <div className="error">{error}</div>}
       <div className="row">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="新しいプロジェクト名（例: 推しキャラA）"
+          placeholder={t("projectList.newPlaceholder")}
           onKeyDown={(e) => e.key === "Enter" && create()}
         />
         <button onClick={create} disabled={!name.trim()}>
-          作成する
+          {t("projectList.create")}
         </button>
       </div>
       {projects.length === 0 && (
         <p className="hint">
-          まだプロジェクトがありません。名前を付けて作成するところから始めましょう。
+          {t("projectList.empty")}
         </p>
       )}
       <div className="cards">
@@ -155,10 +185,10 @@ function ProjectList({ onOpen }: { onOpen: (p: Project) => void }) {
             </button>
             <button
               className="card-del"
-              title="このプロジェクトを削除"
+              title={t("projectList.deleteTitle")}
               onClick={() => remove(p)}
             >
-              削除
+              {t("projectList.delete")}
             </button>
           </div>
         ))}
@@ -178,6 +208,13 @@ function ProjectView({
   onOpenIdentity: (id: number) => void;
   onOpenSpace: () => void;
 }) {
+  const { t } = useI18n();
+  const stageLabels: Record<ProcessingFailure["stage"], string> = {
+    import: t("stage.import"),
+    detect: t("stage.detect"),
+    embed: t("stage.embed"),
+    crop: t("stage.crop"),
+  };
   const [assets, setAssets] = useState<Asset[]>([]);
   const [identities, setIdentities] = useState<Identity[]>([]);
   const [faceCounts, setFaceCounts] = useState<Record<number, number>>({});
@@ -250,13 +287,13 @@ function ProjectView({
         (r as { cancelled: boolean }).cancelled
       ) {
         setStatus(
-          "中断しました。ここまで完了した分は保存されています。もう一度実行すると、残りから進みます",
+          t("job.cancelled"),
         );
       } else {
         setStatus(msg);
       }
     } catch (e) {
-      setError(`${label}に失敗しました: ${e}`);
+      setError(t("job.failed", { label, error: String(e) }));
     } finally {
       setBusy("");
       setProgress(null);
@@ -266,7 +303,7 @@ function ProjectView({
 
   async function removeAsset(a: Asset) {
     const ok = window.confirm(
-      `「${baseName(a.path)}」の登録を解除しますか？\n検出した顔や特徴量も消えます。\n（元の写真ファイルは消えません）`,
+      t("project.unregisterConfirm", { name: baseName(a.path) }),
     );
     if (!ok) return;
     try {
@@ -281,23 +318,31 @@ function ProjectView({
 
   function retryStage(stage: ProcessingFailure["stage"]) {
     if (stage === "detect") {
-      run("顔の検出", () => api.detectFaces(project.id), (r) => {
+      run(t("job.detect"), () => api.detectFaces(project.id), (r) => {
         loadAssets();
-        return `検出完了: ${r.images_processed} 枚から顔が ${r.faces_found} 個見つかりました（失敗 ${r.failed} 枚）`;
+        return t("project.detectDone", {
+          imagesProcessed: r.images_processed,
+          facesFound: r.faces_found,
+          failed: r.failed,
+        });
       });
     } else if (stage === "crop") {
       // Crops are only regenerated together with detection, and the
       // normal run skips processed photos — so retrying a crop means
       // re-detecting that photo (the full re-detect covers it).
-      run("顔の検出（全件）", () => api.redetectFaces(project.id), (r) => {
+      run(t("job.redetect"), () => api.redetectFaces(project.id), (r) => {
         loadAssets();
-        return `再検出完了: ${r.images_processed} 枚から顔が ${r.faces_found} 個見つかりました（失敗 ${r.failed} 枚）`;
+        return t("project.redetectDone", {
+          imagesProcessed: r.images_processed,
+          facesFound: r.faces_found,
+          failed: r.failed,
+        });
       });
     } else if (stage === "embed") {
       run(
-        "特徴量の取得",
+        t("job.embed"),
         () => api.generateEmbeddings(project.id),
-        (r) => `特徴量を取得しました: ${r.embedded} 件（失敗 ${r.failed} 件）`,
+        (r) => t("project.embedDone", { embedded: r.embedded, failed: r.failed }),
       );
     } else {
       importFolder();
@@ -307,81 +352,93 @@ function ProjectView({
   async function importFolder() {
     const folder = await pickFolder();
     if (!folder) return;
-    await run("写真の読み込み", () => api.importFolder(project.id, folder), (r) => {
+    await run(t("job.import"), () => api.importFolder(project.id, folder), (r) => {
       loadAssets();
-      return `読み込み完了: 新しく ${r.added} 枚を追加（登録済み ${r.already_present} 枚、失敗 ${r.failed} 枚）`;
+      return t("project.importDone", {
+        added: r.added,
+        alreadyPresent: r.already_present,
+        failed: r.failed,
+      });
     });
   }
 
   return (
     <main>
       <button className="link" onClick={onBack}>
-        ← プロジェクト一覧へ
+        {t("project.backToProjects")}
       </button>
       <h2>{project.name}</h2>
       {error && <div className="error">{error}</div>}
       {status && <div className="ok">{status}</div>}
 
       <section>
-        <h3>写真（{assets.length}枚）</h3>
+        <h3>{t("project.photosTitle", { count: assets.length })}</h3>
         <div className="row">
           <button onClick={importFolder} disabled={!!busy}>
-            📁 写真フォルダを追加
+            {t("project.addFolder")}
           </button>
           <button
             onClick={() =>
-              run("顔の検出", () => api.detectFaces(project.id), (r) => {
+              run(t("job.detect"), () => api.detectFaces(project.id), (r) => {
                 loadAssets();
                 const skipped =
-                  r.skipped > 0 ? `（処理済みの ${r.skipped} 枚はスキップしました）` : "";
-                return `検出完了: ${r.images_processed} 枚から顔が ${r.faces_found} 個見つかりました（失敗 ${r.failed} 枚）${skipped}`;
+                  r.skipped > 0 ? t("project.detectSkipped", { count: r.skipped }) : "";
+                return `${t("project.detectDone", {
+                  imagesProcessed: r.images_processed,
+                  facesFound: r.faces_found,
+                  failed: r.failed,
+                })}${skipped}`;
               })
             }
             disabled={!!busy || assets.length === 0}
           >
-            🔍 顔を検出する
+            {t("project.detectFaces")}
           </button>
           <button
             onClick={() => {
               const ok = window.confirm(
-                "すべての写真を検出し直しますか？\n顔を作り直すため、取得済みの特徴量は消えます（続けて「特徴量を取得する」「人物を分類する」が必要になります）。",
+                t("project.redetectConfirm"),
               );
               if (!ok) return;
-              run("顔の検出（全件）", () => api.redetectFaces(project.id), (r) => {
+              run(t("job.redetect"), () => api.redetectFaces(project.id), (r) => {
                 loadAssets();
-                return `再検出完了: ${r.images_processed} 枚から顔が ${r.faces_found} 個見つかりました（失敗 ${r.failed} 枚）`;
+                return t("project.redetectDone", {
+                  imagesProcessed: r.images_processed,
+                  facesFound: r.faces_found,
+                  failed: r.failed,
+                });
               });
             }}
             disabled={!!busy || assets.length === 0}
           >
-            全件を再検出
+            {t("project.redetectAll")}
           </button>
           <button
             onClick={() =>
-              run("特徴量の取得", () => api.generateEmbeddings(project.id), (r) => {
+              run(t("job.embed"), () => api.generateEmbeddings(project.id), (r) => {
                 const skipped =
-                  r.skipped > 0 ? `（取得済みの ${r.skipped} 件はスキップしました）` : "";
-                return `特徴量を取得しました: ${r.embedded} 件（失敗 ${r.failed} 件）${skipped}`;
+                  r.skipped > 0 ? t("project.embedSkipped", { count: r.skipped }) : "";
+                return `${t("project.embedDone", { embedded: r.embedded, failed: r.failed })}${skipped}`;
               })
             }
             disabled={!!busy || assets.length === 0}
           >
-            ✨ 特徴量を取得する
+            {t("project.generateEmbeddings")}
           </button>
           <button
             onClick={() =>
-              run("人物の分類", () => api.clusterIdentities(project.id), (r) => {
+              run(t("job.cluster"), () => api.clusterIdentities(project.id), (r) => {
                 loadIdentities();
                 const carried =
                   r.names_carried_over > 0
-                    ? `（${r.names_carried_over} 人は前回の名前を引き継ぎました）`
+                    ? t("project.clusterNamesCarriedOver", { count: r.names_carried_over })
                     : "";
-                return `分類完了: ${r.identities} 人の人物が見つかりました${carried}`;
+                return `${t("project.clusterDone", { identities: r.identities })}${carried}`;
               })
             }
             disabled={!!busy || assets.length === 0}
           >
-            👥 人物を分類する
+            {t("project.clusterIdentities")}
           </button>
           {busy && (
             <span className="job-progress">
@@ -389,21 +446,27 @@ function ProjectView({
                 <>
                   <progress max={progress.total} value={progress.done} />
                   <span className="hint">
-                    {progress.phase ? `${progress.phase}：` : ""}
+                    {progress.phase
+                      ? t("job.progressPrefix", {
+                          phase: backendPhaseKey(progress.phase)
+                            ? t(backendPhaseKey(progress.phase)!)
+                            : progress.phase,
+                        })
+                      : ""}
                     {progress.done} / {progress.total}
                   </span>
                 </>
               ) : (
-                <span className="hint">{busy}中…しばらくお待ちください</span>
+                <span className="hint">{t("job.waiting", { label: busy })}</span>
               )}
               <button className="mini" onClick={() => api.cancelJob()}>
-                中断する
+                {t("job.cancel")}
               </button>
             </span>
           )}
         </div>
         {assets.length === 0 ? (
-          <p className="hint">まだ写真がありません。「写真フォルダを追加」から読み込んでください。</p>
+          <p className="hint">{t("project.noPhotos")}</p>
         ) : (
           <div className="grid">
             {assets.map((a) => (
@@ -411,13 +474,15 @@ function ProjectView({
                 <img src={fileUrl(a.thumbnail ?? a.path)} alt={baseName(a.path)} loading="lazy" />
                 <figcaption>
                   {baseName(a.path)}
-                  {faceCounts[a.id] ? <span className="badge">顔 {faceCounts[a.id]}</span> : null}
+                  {faceCounts[a.id] ? (
+                    <span className="badge">{t("project.faceBadge", { count: faceCounts[a.id] })}</span>
+                  ) : null}
                   <button
                     className="mini"
-                    title="この写真の登録を解除"
+                    title={t("project.unregisterTitle")}
                     onClick={() => removeAsset(a)}
                   >
-                    登録解除
+                    {t("project.unregister")}
                   </button>
                 </figcaption>
               </figure>
@@ -428,14 +493,14 @@ function ProjectView({
 
       {failures.length > 0 && (
         <section>
-          <h3>処理に失敗した写真（{failures.length}件）</h3>
+          <h3>{t("failures.title", { count: failures.length })}</h3>
           <p className="hint">
-            失敗した写真は処理から静かに消えず、ここに理由とともに残ります。原因を取り除いてから再試行してください。
+            {t("failures.description")}
           </p>
           <ul className="fail-list">
             {failures.map((f) => (
               <li key={f.id}>
-                <span className="badge">{STAGE_LABEL[f.stage]}</span> {baseName(f.target)}
+                <span className="badge">{stageLabels[f.stage]}</span> {baseName(f.target)}
                 <span className="hint"> — {f.message}</span>
               </li>
             ))}
@@ -443,7 +508,7 @@ function ProjectView({
           <div className="row">
             {[...new Set(failures.map((f) => f.stage))].map((stage) => (
               <button key={stage} onClick={() => retryStage(stage)} disabled={!!busy}>
-                {STAGE_LABEL[stage]}を再試行
+                {t("failures.retryStage", { stage: stageLabels[stage] })}
               </button>
             ))}
             <button
@@ -453,7 +518,7 @@ function ProjectView({
               }}
               disabled={!!busy}
             >
-              記録を消す
+              {t("failures.clear")}
             </button>
           </div>
         </section>
@@ -461,16 +526,16 @@ function ProjectView({
 
       <section>
         <h3>
-          人物 Identity（{identities.length}人）
+          {t("identities.title", { count: identities.length })}
           {identities.length > 0 && (
             <button className="s3-open" onClick={onOpenSpace} style={{ marginLeft: 12 }}>
-              🧊 3D空間で見る
+              {t("identities.openSpace")}
             </button>
           )}
         </h3>
         {identities.length === 0 ? (
           <p className="hint">
-            まだ人物が登録されていません。写真を読み込み → 顔を検出 → 特徴量を取得 → 人物を分類、の順に進めてください。
+            {t("identities.empty")}
           </p>
         ) : (
           <div className="cards">
@@ -478,7 +543,10 @@ function ProjectView({
               <button key={i.id} className="card" onClick={() => onOpenIdentity(i.id)}>
                 <strong>{i.name}</strong>
                 <span className="hint">
-                  顔 {i.face_count} 件 / 品質スコア {i.quality_score.toFixed(2)}
+                  {t("identities.summary", {
+                    faceCount: i.face_count,
+                    score: i.quality_score.toFixed(2),
+                  })}
                 </span>
               </button>
             ))}
@@ -498,6 +566,7 @@ function IdentityView({
   projectId: number;
   onBack: () => void;
 }) {
+  const { t } = useI18n();
   const [detail, setDetail] = useState<IdentityDetail | null>(null);
   const [showMesh, setShowMesh] = useState(false);
   const [name, setName] = useState("");
@@ -535,7 +604,10 @@ function IdentityView({
     if (!mergeTarget || !detail) return;
     const target = others.find((i) => i.id === Number(mergeTarget));
     const ok = window.confirm(
-      `「${detail.identity.name}」を「${target?.name ?? ""}」に統合しますか？\nこの人物の顔はすべて統合先に移り、この人物は一覧から消えます。`,
+      t("identity.mergeConfirm", {
+        source: detail.identity.name,
+        target: target?.name ?? "",
+      }),
     );
     if (!ok) return;
     try {
@@ -557,54 +629,59 @@ function IdentityView({
     }
   }
 
-  if (!detail) return <main>{error ? <div className="error">{error}</div> : <p>読み込み中…</p>}</main>;
+  if (!detail) {
+    return <main>{error ? <div className="error">{error}</div> : <p>{t("identity.loading")}</p>}</main>;
+  }
   return (
     <main>
       <button className="link" onClick={onBack}>
-        ← プロジェクトへ戻る
+        {t("identity.backToProject")}
       </button>
       <h2>{detail.identity.name}</h2>
       {error && <div className="error">{error}</div>}
       <div className="row">
         <input value={name} onChange={(e) => setName(e.target.value)} />
         <button onClick={rename} disabled={!name.trim() || name === detail.identity.name}>
-          名前を変更
+          {t("identity.rename")}
         </button>
         <span className="hint">
-          顔 {detail.identity.face_count} 件 / 品質スコア {detail.identity.quality_score.toFixed(2)}
+          {t("identities.summary", {
+            faceCount: detail.identity.face_count,
+            score: detail.identity.quality_score.toFixed(2),
+          })}
         </span>
       </div>
       {others.length > 0 && (
         <section>
-          <h3>人物の整理（分類の間違いを直す）</h3>
+          <h3>{t("identity.organizeTitle")}</h3>
           <div className="row">
-            <span className="hint">同じ人物が分かれてしまったときは統合できます:</span>
+            <span className="hint">{t("identity.mergeHint")}</span>
             <select value={mergeTarget} onChange={(e) => setMergeTarget(e.target.value)}>
-              <option value="">統合先の人物を選ぶ</option>
+              <option value="">{t("identity.mergePlaceholder")}</option>
               {others.map((o) => (
                 <option key={o.id} value={o.id}>
-                  {o.name}（顔 {o.face_count} 件）
+                  {t("identity.mergeOption", { name: o.name, faceCount: o.face_count })}
                 </option>
               ))}
             </select>
             <button onClick={merge} disabled={!mergeTarget}>
-              この人物を統合する
+              {t("identity.mergeButton")}
             </button>
           </div>
           <p className="hint">
-            1件だけ人物が違う顔は、下の一覧で顔ごとに別の人物へ移動できます。
+            {t("identity.moveHint")}
           </p>
         </section>
       )}
       <section>
         <h3>
-          3D顔プレビュー
+          {t("identity.previewTitle")}
           <button onClick={() => setShowMesh(!showMesh)} style={{ marginLeft: 12 }}>
-            {showMesh ? "閉じる" : "🧑 3Dで見る"}
+            {showMesh ? t("identity.close") : t("identity.view3d")}
           </button>
         </h3>
         {showMesh && (
-          <Suspense fallback={<p className="hint">3Dプレビューを読み込み中…</p>}>
+          <Suspense fallback={<p className="hint">{t("identity.loadingPreview")}</p>}>
             <FaceMesh3D identityId={identityId} />
           </Suspense>
         )}
@@ -622,7 +699,7 @@ function IdentityView({
                     setMoveTargets((m) => ({ ...m, [face.id]: e.target.value }))
                   }
                 >
-                  <option value="">移動先…</option>
+                  <option value="">{t("identity.movePlaceholder")}</option>
                   {others.map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.name}
@@ -634,7 +711,7 @@ function IdentityView({
                   onClick={() => moveFace(face.id)}
                   disabled={!moveTargets[face.id]}
                 >
-                  移動
+                  {t("identity.move")}
                 </button>
               </div>
             )}
