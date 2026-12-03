@@ -41,7 +41,17 @@ fn collect_images(dir: &Path, out: &mut Vec<PathBuf>, unreadable: &mut Vec<(Path
             }
         };
         let path = entry.path();
-        if path.is_dir() {
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(e) => {
+                if !entry_error_recorded {
+                    unreadable.push((dir.to_path_buf(), e.to_string()));
+                    entry_error_recorded = true;
+                }
+                continue;
+            }
+        };
+        if file_type.is_dir() {
             collect_images(&path, out, unreadable);
         } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             if IMAGE_EXTS.contains(&ext.to_lowercase().as_str()) {
@@ -264,6 +274,29 @@ mod tests {
         assert!(files.contains(&jpg));
         assert!(files.contains(&png));
         assert!(!files.contains(&txt));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_images_does_not_recurse_through_symlinked_directory_loop() {
+        let root = temp_path("symlink-loop");
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let jpg = root.join("photo.jpg");
+        std::fs::write(&jpg, b"jpeg").unwrap();
+        if std::os::unix::fs::symlink(&root, nested.join("loop")).is_err() {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+
+        let mut files = Vec::new();
+        let mut unreadable = Vec::new();
+        collect_images(&root, &mut files, &mut unreadable);
+
+        assert_eq!(files, vec![jpg]);
+        assert!(unreadable.is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }
