@@ -145,6 +145,8 @@ def run_loop(handle):
             req = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(req, dict):
+            continue
         rid = req.get("id")
 
         def _report(done, total, _rid=rid):
