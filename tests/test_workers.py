@@ -35,6 +35,25 @@ sys.path.insert(0, str(ROOT / "workers"))
 import common as workers_common  # noqa: E402
 
 
+class RunLoopTest(unittest.TestCase):
+    def test_non_dict_json_lines_are_skipped(self):
+        import io
+        from unittest import mock
+
+        lines = '[1,2]\n{"id": 7}\n"str"\n123\nnull\n{"id": 8}\n'
+        handled = []
+        out = io.StringIO()
+        with (
+            mock.patch.object(sys, "stdin", io.StringIO(lines)),
+            mock.patch.object(sys, "stdout", out),
+        ):
+            workers_common.run_loop(lambda req: handled.append(req) or {})
+
+        self.assertEqual([req["id"] for req in handled], [7, 8])
+        responses = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(responses, [{"id": 7, "ok": True}, {"id": 8, "ok": True}])
+
+
 class ExifOrientationTest(unittest.TestCase):
     """W86: workers must see phone photos upright (EXIF applied)."""
 
