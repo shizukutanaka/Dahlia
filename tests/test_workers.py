@@ -254,6 +254,36 @@ class ClusteringChunkedTest(unittest.TestCase):
         r = clustering_worker.handle({"op": "cluster", "eps": 0.68, "min_samples": 2})
         self.assertEqual(r, {"clusters": [], "noise": []})
 
+    def test_invalid_add_items_leaves_empty_buffer_unchanged(self):
+        bad = [
+            {"face_id": 1, "vector": unit([1.0, 0.0, 0.0])},
+            {"vector": unit([1.0, 0.0, 0.0])},
+        ]
+        with self.assertRaises(KeyError):
+            clustering_worker.handle({"op": "add_items", "items": bad})
+        self.assertEqual(clustering_worker._pending_ids, [])
+        self.assertEqual(clustering_worker._pending_vecs, [])
+        r = clustering_worker.handle({"op": "cluster", "eps": 0.68, "min_samples": 2})
+        self.assertEqual(r, {"clusters": [], "noise": []})
+
+    def test_invalid_add_items_does_not_corrupt_pending_batch(self):
+        good = [
+            {"face_id": 1, "vector": unit([1.0, 0.01, 0.0])},
+            {"face_id": 2, "vector": unit([0.99, 0.02, 0.0])},
+        ]
+        bad = [
+            {"face_id": 3, "vector": unit([0.0, 1.0, 0.0])},
+            {"vector": unit([0.0, 0.98, 0.01])},
+        ]
+        r = clustering_worker.handle({"op": "add_items", "items": good})
+        self.assertEqual(r["total"], 2)
+        with self.assertRaises(KeyError):
+            clustering_worker.handle({"op": "add_items", "items": bad})
+        self.assertEqual(clustering_worker._pending_ids, [1, 2])
+        self.assertEqual(sum(vec.shape[0] for vec in clustering_worker._pending_vecs), 2)
+        r = clustering_worker.handle({"op": "cluster", "eps": 0.3, "min_samples": 2})
+        self.assertEqual(r, {"clusters": [[1, 2]], "noise": []})
+
 
 class ClusteringScaleTest(unittest.TestCase):
     """W21: thousands of faces cluster correctly with the peak

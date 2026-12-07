@@ -143,10 +143,10 @@ def handle(req: dict) -> dict:
     if op == "add_items":
         items = req.get("items", [])
         if items:
-            _pending_ids.extend(it["face_id"] for it in items)
-            _pending_vecs.append(
-                np.array([it["vector"] for it in items], dtype=np.float64)
-            )
+            ids = [it["face_id"] for it in items]
+            vectors = np.array([it["vector"] for it in items], dtype=np.float64)
+            _pending_ids.extend(ids)
+            _pending_vecs.append(vectors)
         return {"total": len(_pending_ids)}
     if op == "clear":
         _pending_ids.clear()
