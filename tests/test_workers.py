@@ -119,6 +119,54 @@ class ClusteringTest(unittest.TestCase):
         self.assertEqual(r, {"clusters": [], "noise": []})
 
 
+class ClusteringParamValidationTest(unittest.TestCase):
+    def _items(self):
+        return [
+            {"face_id": 1, "vector": unit([1.0, 0.05, 0.0])},
+            {"face_id": 2, "vector": unit([0.98, 0.1, 0.0])},
+            {"face_id": 3, "vector": unit([0.0, 0.05, 1.0])},
+            {"face_id": 4, "vector": unit([0.02, 0.0, 0.99])},
+            {"face_id": 5, "vector": unit([0.0, 1.0, 0.0])},
+        ]
+
+    def test_invalid_eps_is_rejected(self):
+        for eps in (float("nan"), float("inf"), -1, True, "0.3"):
+            with self.subTest(eps=repr(eps)):
+                with self.assertRaises(ValueError) as cm:
+                    clustering_worker.handle({"items": self._items(), "eps": eps, "min_samples": 2})
+                self.assertIn("eps", str(cm.exception))
+
+    def test_invalid_min_samples_is_rejected(self):
+        for min_samples in (0, -3, 2.9, True):
+            with self.subTest(min_samples=repr(min_samples)):
+                with self.assertRaises(ValueError) as cm:
+                    clustering_worker.handle(
+                        {"items": self._items(), "eps": 0.3, "min_samples": min_samples}
+                    )
+                self.assertIn("min_samples", str(cm.exception))
+
+    def test_cluster_op_validates_params(self):
+        clustering_worker.handle({"op": "clear"})
+        try:
+            clustering_worker.handle({"op": "add_items", "items": self._items()})
+            with self.assertRaises(ValueError):
+                clustering_worker.handle({"op": "cluster", "eps": float("nan"), "min_samples": 2})
+            with self.assertRaises(ValueError):
+                clustering_worker.handle({"op": "cluster", "eps": 0.3, "min_samples": 2.9})
+        finally:
+            clustering_worker.handle({"op": "clear"})
+
+    def test_valid_params_keep_existing_behavior(self):
+        want = {"clusters": [[1, 2], [3, 4]], "noise": [5]}
+        r = clustering_worker.handle({"items": self._items(), "eps": 0.62, "min_samples": 2})
+        self.assertEqual(r, want)
+        r = clustering_worker.handle({"items": self._items(), "eps": 0.62, "min_samples": 2.0})
+        self.assertEqual(r, want)
+        r = clustering_worker.handle({"items": self._items(), "eps": 0, "min_samples": 1})
+        self.assertEqual(len(r["clusters"]), 5)
+        self.assertEqual(r["noise"], [])
+
+
 def _reference_cluster(items, eps, min_samples):
     """The pre-W21 implementation (dense n x n distance matrix),
     kept here as the ground truth the blocked version must match."""
