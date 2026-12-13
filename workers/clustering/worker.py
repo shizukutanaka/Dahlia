@@ -31,6 +31,7 @@ fill_diagonal did, so the resulting labels are unchanged; the
 blocked path is tested for equality against a dense reference
 implementation in tests/test_workers.py.
 """
+import math
 import sys
 from pathlib import Path
 
@@ -138,6 +139,32 @@ def _take_pending():
     return ids, vectors
 
 
+def _validate_eps(value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("eps must be a JSON number (bool and strings are not accepted)")
+    try:
+        eps = float(value)
+    except OverflowError:
+        raise ValueError("eps must be finite and >= 0") from None
+    if not math.isfinite(eps) or eps < 0:
+        raise ValueError("eps must be finite and >= 0")
+    return eps
+
+
+def _validate_min_samples(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            "min_samples must be a JSON integer >= 1 (bool and strings are not accepted)"
+        )
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError("min_samples must be an integer value (fractions are not truncated)")
+        value = int(value)
+    if value < 1:
+        raise ValueError("min_samples must be >= 1")
+    return value
+
+
 def handle(req: dict) -> dict:
     op = req.get("op")
     if op == "add_items":
@@ -152,8 +179,8 @@ def handle(req: dict) -> dict:
         _pending_ids.clear()
         _pending_vecs.clear()
         return {"total": 0}
-    eps = float(req.get("eps", DEFAULT_EPS))
-    min_samples = int(req.get("min_samples", 2))
+    eps = _validate_eps(req.get("eps", DEFAULT_EPS))
+    min_samples = _validate_min_samples(req.get("min_samples", 2))
     if op == "cluster":
         # Take the accumulated items; the buffer is cleared either
         # way so a failed run cannot leak stale items into the next.
