@@ -476,6 +476,50 @@ class SpaceChunkedTest(unittest.TestCase):
         r = space_worker.handle({"op": "reduce", "method": "pca"})
         self.assertEqual(r, {"points": [], "method": "pca"})
 
+    def test_invalid_add_items_leaves_pending_batch_unchanged(self):
+        good = [
+            {"face_id": 1, "vector": [1.0, 0.0]},
+            {"face_id": 2, "vector": [0.0, 1.0]},
+        ]
+        bad = [
+            {"face_id": 3, "vector": [1.0, 1.0]},
+            {"face_id": 4},
+        ]
+        r = space_worker.handle({"op": "add_items", "items": good})
+        self.assertEqual(r["total"], 2)
+        ids_before = space_worker._pending_ids[:]
+        vecs_before = [vec.copy() for vec in space_worker._pending_vecs]
+        with self.assertRaises(KeyError):
+            space_worker.handle({"op": "add_items", "items": bad})
+        self.assertEqual(space_worker._pending_ids, ids_before)
+        self.assertEqual(len(space_worker._pending_vecs), len(vecs_before))
+        for got, want in zip(space_worker._pending_vecs, vecs_before):
+            self.assertTrue(np.array_equal(got, want))
+
+    def test_invalid_add_items_does_not_misattribute_later_coordinates(self):
+        good = [
+            {"face_id": 1, "vector": [1.0, 0.0]},
+            {"face_id": 2, "vector": [0.0, 1.0]},
+        ]
+        bad = [
+            {"face_id": 3, "vector": [1.0, 1.0]},
+            {"face_id": 4},
+        ]
+        later = [{"face_id": 5, "vector": [2.0, 2.0]}]
+        space_worker.handle({"op": "add_items", "items": good})
+        with self.assertRaises(KeyError):
+            space_worker.handle({"op": "add_items", "items": bad})
+        r = space_worker.handle({"op": "add_items", "items": later})
+        self.assertEqual(r["total"], 3)
+
+        got = space_worker.handle({"op": "reduce", "method": "pca"})
+        want = space_worker.handle({"items": good + later, "method": "pca"})
+        self.assertEqual(got, want)
+        got_by_id = {p["face_id"]: p["pos"] for p in got["points"]}
+        self.assertNotIn(3, got_by_id)
+        self.assertNotIn(4, got_by_id)
+        self.assertIn(5, got_by_id)
+
 
 sys.path.insert(0, str(ROOT / "workers" / "facemesh"))
 facemesh_worker = _load("facemesh_worker", ROOT / "workers" / "facemesh" / "worker.py")
